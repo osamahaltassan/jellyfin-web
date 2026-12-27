@@ -42,8 +42,10 @@ export function getCrossOriginValue(mediaSource) {
     return 'anonymous';
 }
 
-function canPlayNativeHls() {
-    const media = document.createElement('video');
+export function canPlayNativeHls(media = document.createElement('video')) {
+    if (browser.tizen) {
+        return true;
+    }
 
     return !!(media.canPlayType('application/x-mpegURL').replace(/no/, '')
             || media.canPlayType('application/vnd.apple.mpegURL').replace(/no/, ''));
@@ -74,25 +76,19 @@ export function enableHlsJsPlayer(runTimeTicks, mediaType) {
         return false;
     }
 
-    if (canPlayNativeHls()) {
-        // Android Webview's native HLS has performance and compatiblity issues
-        if (browser.android && (mediaType === 'Audio' || mediaType === 'Video')) {
-            return true;
-        }
-
-        // Chromium 141+ brings native HLS support that does not support switching HDR/SDR playlists.
-        // Always use hls.js to avoid falling back to transcoding from remuxing and client side tone-mapping.
-        if (browser.chrome || browser.edgeChromium || browser.opera) {
-            return true;
-        }
-
-        // simple playback should use the native support
-        if (runTimeTicks) {
-            return false;
-        }
+    // Android Webview's native HLS has performance and compatiblity issues
+    if (browser.android && (mediaType === 'Audio' || mediaType === 'Video')) {
+        return true;
     }
 
-    return true;
+    // Chromium 141+ brings native HLS support that does not support switching HDR/SDR playlists.
+    // Always use hls.js to avoid falling back to transcoding from remuxing and client side tone-mapping.
+    if (browser.chrome || browser.edgeChromium || browser.opera) {
+        return true;
+    }
+
+    // simple playback should use the native support
+    return !runTimeTicks || !canPlayNativeHls();
 }
 
 let recoverDecodingErrorDate;

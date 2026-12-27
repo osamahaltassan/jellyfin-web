@@ -1,3 +1,4 @@
+import { canPlayNativeHls } from 'components/htmlMediaHelper';
 import browser from './browser';
 import appSettings from './settings/appSettings';
 import * as userSettings from './settings/userSettings';
@@ -63,22 +64,12 @@ function supportsCanvas2D() {
 }
 
 let _canPlayHls;
-function canPlayHls() {
+function canPlayHls(videoTestElement) {
     if (_canPlayHls == null) {
-        _canPlayHls = canPlayNativeHls() || canPlayHlsWithMSE();
+        _canPlayHls = canPlayNativeHls(videoTestElement) || canPlayHlsWithMSE();
     }
 
     return _canPlayHls;
-}
-
-function canPlayNativeHls() {
-    if (browser.tizen) {
-        return true;
-    }
-
-    const media = document.createElement('video');
-    return !!(media.canPlayType('application/x-mpegURL').replace(/no/, '')
-            || media.canPlayType('application/vnd.apple.mpegURL').replace(/no/, ''));
 }
 
 function canPlayNativeHlsInFmp4() {
@@ -163,7 +154,7 @@ function supportsMp3InHls(videoTestElement) {
     return false;
 }
 
-function canPlayAudioFormat(format) {
+function canPlayAudioFormat(format, audioTestElement) {
     let typeString;
 
     if (format === 'flac' || format === 'asf') {
@@ -201,7 +192,7 @@ function canPlayAudioFormat(format) {
         typeString = 'audio/' + format;
     }
 
-    return !!document.createElement('audio').canPlayType(typeString).replace(/no/, '');
+    return !!audioTestElement.canPlayType(typeString).replace(/no/, '');
 }
 
 function testCanPlayMkv(videoTestElement) {
@@ -505,12 +496,13 @@ export default function (options) {
     const bitrateSetting = getMaxBitrate();
 
     const videoTestElement = document.createElement('video');
+    const audioTestElement = document.createElement('audio');
 
     const physicalAudioChannels = getPhysicalAudioChannels(options, videoTestElement);
 
     const canPlayVp8 = videoTestElement.canPlayType('video/webm; codecs="vp8"').replace(/no/, '');
     const canPlayVp9 = videoTestElement.canPlayType('video/webm; codecs="vp9"').replace(/no/, '');
-    const safariSupportsOpus = browser.safari && browser.versionMajor >= 17 && !!document.createElement('audio').canPlayType('audio/x-caf; codecs="opus"').replace(/no/, '');
+    const safariSupportsOpus = browser.safari && browser.versionMajor >= 17 && !!audioTestElement.canPlayType('audio/x-caf; codecs="opus"').replace(/no/, '');
     const webmAudioCodecs = ['vorbis'];
 
     const canPlayMkv = testCanPlayMkv(videoTestElement);
@@ -648,7 +640,10 @@ export default function (options) {
         mkvAudioCodecs.push('aac_latm');
     }
 
-    if (canPlayAudioFormat('opus')) {
+    const supportedAudioFormats = ['opus', 'mp3', 'mp2', 'aac', 'flac', 'alac', 'webma', 'wma', 'wav', 'ogg', 'oga']
+        .filter(format => canPlayAudioFormat(format, audioTestElement));
+
+    if (supportedAudioFormats.includes('opus')) {
         // On Tizen 3/4/5, OPUS is supported only in MKV/WebM
         // On Tizen 6, OPUS appears to be supported in MP4 as well, but not in TS (that requires refactoring of TS profile generation)
         if (!browser.tizen) {
@@ -665,13 +660,13 @@ export default function (options) {
     }
 
     // FLAC audio in video plays with a delay on Tizen
-    if (canPlayAudioFormat('flac') && !browser.tizen) {
+    if (supportedAudioFormats.includes('flac') && !browser.tizen) {
         videoAudioCodecs.push('flac');
         mkvAudioCodecs.push('flac');
         hlsInFmp4VideoAudioCodecs.push('flac');
     }
 
-    if (canPlayAudioFormat('alac')) {
+    if (supportedAudioFormats.includes('alac')) {
         videoAudioCodecs.push('alac');
         mkvAudioCodecs.push('alac');
         hlsInFmp4VideoAudioCodecs.push('alac');
@@ -809,7 +804,7 @@ export default function (options) {
         profile.DirectPlayProfiles.push(i);
     });
 
-    ['opus', 'mp3', 'mp2', 'aac', 'flac', 'alac', 'webma', 'wma', 'wav', 'ogg', 'oga'].filter(canPlayAudioFormat).forEach(function (audioFormat) {
+    supportedAudioFormats.forEach(function (audioFormat) {
         // Place container overrides before direct profile for remux container override
         if (audioFormat == 'mp3' && !canPlayMp3VideoAudioInHls) {
             // mp3 is a special case because it is allowed in hls-fmp4 on the server-side
@@ -871,7 +866,7 @@ export default function (options) {
 
     profile.TranscodingProfiles = [];
 
-    const hlsBreakOnNonKeyFrames = browser.iOS || browser.osx || browser.edge || !canPlayNativeHls();
+    const hlsBreakOnNonKeyFrames = browser.iOS || browser.osx || browser.edge || !canPlayNativeHls(videoTestElement);
     let enableFmp4Hls = userSettings.preferFmp4HlsContainer();
     if ((browser.safari || browser.tizen || browser.web0s) && !canPlayNativeHlsInFmp4()) {
         enableFmp4Hls = false;
@@ -883,7 +878,7 @@ export default function (options) {
         enableFmp4Hls = false;
     }
 
-    if (canPlayHls() && browser.enableHlsAudio !== false) {
+    if (canPlayHls(videoTestElement) && browser.enableHlsAudio !== false) {
         profile.TranscodingProfiles.push({
             Container: enableFmp4Hls ? 'mp4' : 'ts',
             Type: 'Audio',
@@ -897,32 +892,26 @@ export default function (options) {
         });
     }
 
+    const addHttpAudioProfiles = (context, formats) => {
+        formats.filter(format => supportedAudioFormats.includes(format)).forEach(audioFormat => {
+            profile.TranscodingProfiles.push({
+                Container: audioFormat,
+                Type: 'Audio',
+                AudioCodec: audioFormat,
+                Context: context,
+                Protocol: 'http',
+                MaxAudioChannels: physicalAudioChannels.toString()
+            });
+        });
+    };
+
     // For streaming, prioritize opus transcoding after mp3/aac. It is too problematic with random failures
     // But for static (offline sync), it will be just fine.
     // Prioritize aac higher because the encoder can accept more channels than mp3
-    ['aac', 'mp3', 'opus', 'wav'].filter(canPlayAudioFormat).forEach(function (audioFormat) {
-        profile.TranscodingProfiles.push({
-            Container: audioFormat,
-            Type: 'Audio',
-            AudioCodec: audioFormat,
-            Context: 'Streaming',
-            Protocol: 'http',
-            MaxAudioChannels: physicalAudioChannels.toString()
-        });
-    });
+    addHttpAudioProfiles('Streaming', ['aac', 'mp3', 'opus', 'wav']);
+    addHttpAudioProfiles('Static', ['opus', 'mp3', 'aac', 'wav']);
 
-    ['opus', 'mp3', 'aac', 'wav'].filter(canPlayAudioFormat).forEach(function (audioFormat) {
-        profile.TranscodingProfiles.push({
-            Container: audioFormat,
-            Type: 'Audio',
-            AudioCodec: audioFormat,
-            Context: 'Static',
-            Protocol: 'http',
-            MaxAudioChannels: physicalAudioChannels.toString()
-        });
-    });
-
-    if (canPlayHls() && options.enableHls !== false) {
+    if (canPlayHls(videoTestElement) && options.enableHls !== false) {
         const enableLimitedSegmentLength = userSettings.limitSegmentLength();
         if (hlsInFmp4VideoCodecs.length && hlsInFmp4VideoAudioCodecs.length && enableFmp4Hls) {
             // HACK: Since there is no filter for TS/MP4 in the API, specify HLS support in general and rely on retry after DirectPlay error
