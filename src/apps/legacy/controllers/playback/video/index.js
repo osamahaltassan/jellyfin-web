@@ -875,8 +875,7 @@ export default function (view) {
             if (userSettings.enableVideoRemainingTime()) {
                 const leftTicks = runtimeTicks - positionTicks;
                 if (leftTicks >= 0) {
-                    updateTimeText(nowPlayingDurationText, leftTicks);
-                    nowPlayingDurationText.innerHTML = '-' + nowPlayingDurationText.innerHTML;
+                    updateTimeText(nowPlayingDurationText, leftTicks, '-');
                     nowPlayingDurationText.classList.remove('hide');
                 } else {
                     nowPlayingPositionText.classList.add('hide');
@@ -955,19 +954,12 @@ export default function (view) {
         }
     }
 
-    function updateTimeText(elem, ticks, divider) {
-        if (ticks == null) {
-            elem.innerHTML = '';
-            return;
+    function updateTimeText(elem, ticks, prefix = '') {
+        const text = ticks == null ? '' : prefix + datetime.getDisplayRunningTime(ticks);
+
+        if (elem.textContent !== text) {
+            elem.textContent = text;
         }
-
-        let html = datetime.getDisplayRunningTime(ticks);
-
-        if (divider) {
-            html = '&nbsp;/&nbsp;' + html;
-        }
-
-        elem.innerHTML = html;
     }
 
     function nowPlayingDurationTextClick() {
